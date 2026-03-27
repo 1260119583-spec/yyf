@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>指尖魔法 3D粒子交互特效</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    /* 纯黑背景，隐藏滚动条 */
+    body { margin: 0; overflow: hidden; background-color: #000; }
+    #canvas-container { width: 100vw; height: 100vh; }
+    #fullscreen-btn {
+      position: absolute; top: 20px; right: 20px;
+      padding: 10px 24px; background: rgba(255, 255, 255, 0.1);
+      color: #fff; border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 8px; cursor: pointer; backdrop-filter: blur(8px);
+      font-family: sans-serif; font-size: 14px; transition: all 0.3s ease;
+      z-index: 10;
+    }
+    #fullscreen-btn:hover { background: rgba(255, 255, 255, 0.3); }
+  </style>
+</head>
+<body>
+
+  <div id="canvas-container"></div>
+  <video id="input_video" style="display:none;" autoplay playsinline></video>
+  <button id="fullscreen-btn">全屏</button>
+
+  <script src="js/camera_utils.js"></script>
+  <script src="js/hands.js"></script>
+
+  <script type="module">
+    import * as THREE from './js/three.module.js';
+
+    // ================= 1. 初始化 Three.js 场景 =================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1000);
+    camera.position.z = 40; // 确保文字与动画显示完整
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    container.appendChild(renderer.domElement);
+
+    // 灯光 (为气球和鲜花准备)
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(10, 20, 10);
+    scene.add(dirLight);
+
+    // ================= 2. 粒子系统核心 =================
+    const PARTICLE_COUNT = 3000;
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(PARTICLE_COUNT * 3);
+    const targetPositions = new Float32Array(PARTICLE_COUNT * 3);
+    const colors = new Float32Array(PARTICLE_COUNT * 3);
+
+    // 初始化粒子（散落状态）
+    for(let i = 0; i < PARTICLE_COUNT; i++) {
+      const x = (Math.random() - 0.5) * 100;
+      const y = (Math.random() - 0.5) * 100;
+      const z = (Math.random() - 0.5) * 100;
+      positions[i*3] = x; positions[i*3+1] = y; positions[i*3+2] = z;
+      targetPositions[i*3] = x; targetPositions[i*3+1] = y; targetPositions[i*3+2] = z;
+      
+      // 默认颜色为白/浅粉色
+      colors[i*3] = 1.0; colors[i*3+1] = 0.8; colors[i*3+2] = 0.9;
+    }
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const material = new THREE.PointsMaterial({
+      size: 0.4, vertexColors: true, transparent: true, opacity: 0.9,
+      blending: THREE.AdditiveBlending, depthWrite: false,map: new THREE.TextureLoader().load('https://threejs.org/examples/textures/sprites/disc.png')
+    });
+    const particleSystem = new THREE.Points(geometry, material);
+    scene.add(particleSystem);
+
+    // Canvas 取样生成文字坐标
+    function getTextPoints(text, scale = 0.1) {
+      const cvs = document.createElement('canvas');
+      cvs.width = 500; cvs.height = 200;
+      const ctx = cvs.getContext('2d');
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 500, 200);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 100px Arial';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(text, 250, 100);
+      
+      const data = ctx.getImageData(0, 0, 500, 200).data;
+      const points = [];
+      for(let y = 0; y < 200; y += 3) {
+        for(let x = 0; x < 500; x += 3) {
+          if(data[(y * 500 + x) * 4] > 128) {
+            points.push({ x: (x - 250) * scale, y: -(y - 100) * scale, z: (Math.random()-0.5)*2 });
+          }
+        }
+      }
+      return points;
+    }
+
+    let activeExtras = []; // 存储气球和鲜花
+
+    function spawnBalloonsAndFlowers() {
+      const colors = [0xff6b6b, 0xfeca57, 0x48dbfb, 0xff9ff3];
+      for(let i = 0; i < 30; i++) {
+        const isBalloon = Math.random() > 0.4;
+        let mesh;
+        if(isBalloon) {
+          const geo = new THREE.SphereGeometry(Math.random() * 0.5 + 0.5, 16, 16);
+          const mat = new THREE.MeshPhongMaterial({ color: colors[Math.floor(Math.random()*colors.length)], shininess: 100 });
+          mesh = new THREE.Mesh(geo, mat);
+          mesh.scale.y = 1.2; // 气球拉长
+        } else {
+          // 简易鲜花
+          const group = new THREE.Group();
+          const center = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.2, 8), new THREE.MeshPhongMaterial({color: 0xffda79}));
+          center.rotation.x = Math.PI / 2;
+          group.add(center);
+          for(let p=0; p<5; p++){
+            const petal = new THREE.Mesh(new THREE.SphereGeometry(0.4, 8, 8), new THREE.MeshPhongMaterial({color: 0xff9ff3}));
+            petal.position.x = Math.cos((p/5)*Math.PI*2) * 0.6;
+            petal.position.y = Math.sin((p/5)*Math.PI*2) * 0.6;
+            group.add(petal);
+          }
+          mesh = group;
+        }
+        
+        mesh.position.set((Math.random() - 0.5) * 50, -25 - Math.random() * 20, (Math.random() - 0.5) * 20 - 5);
+        mesh.userData = { speed: Math.random() * 0.15 + 0.05, wobble: Math.random() * 0.05 };
+        scene.add(mesh);
+        activeExtras.push(mesh);
+      }
+    }
+
+    // 状态机触发器
+    function updateParticleTarget(state) {
+      let pts = [];
+      if(['1', '2', '3'].includes(state)) {
+        pts = getTextPoints(state, 0.15);
+      } else if (state === 'love') {
+        pts = getTextPoints('I ❤️ U', 0.12);
+        spawnBalloonsAndFlowers();
+      }
+
+      // 更新目标位置
+      for(let i = 0; i < PARTICLE_COUNT; i++) {
+        if(i < pts.length) {
+          targetPositions[i*3] = pts[i].x;
+          targetPositions[i*3+1] = pts[i].y;
+          targetPositions[i*3+2] = pts[i].z;
+        } else {
+          // 多余粒子散开隐藏
+          targetPositions[i*3] = (Math.random() - 0.5) * 200;
+          targetPositions[i*3+1] = (Math.random() - 0.5) * 200;
+          targetPositions[i*3+2] = (Math.random() - 0.5) * 200;
+        }
+      }
+    }
+
+    function resetScene() {
+      updateParticleTarget('standby');
+      activeExtras.forEach(mesh => scene.remove(mesh));
+      activeExtras = [];
+    }
+
+    // ================= 3. MediaPipe 手势识别逻辑 =================
+    const videoElement = document.getElementById('input_video');
+    let currentState = 'standby';
+
+    function countFingers(landmarks) {
+      let count = 0;
+      if (landmarks[8].y < landmarks[6].y) count++;  // 食指
+      if (landmarks[12].y < landmarks[10].y) count++; // 中指
+      if (landmarks[16].y < landmarks[14].y) count++; // 无名指
+      if (landmarks[20].y < landmarks[18].y) count++; // 小指
+      const thumbIsOut = Math.abs(landmarks[4].x - landmarks[9].x) > Math.abs(landmarks[3].x - landmarks[9].x);
+      if (thumbIsOut) count++;
+      
+      // 握拳特判
+      if (landmarks[8].y > landmarks[5].y && landmarks[12].y > landmarks[9].y && !thumbIsOut) return 0;
+      return count;
+    }
+
+    const hands = new Hands({
+  locateFile: (file) => {
+    console.log("正在加载本地模型文件:", file); // 调试用，可以看到它在找哪个文件
+    return `./js/${file}`; 
+  }
+});
+
+    hands.onResults((results) => {
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const fingers = countFingers(results.multiHandLandmarks[0]);
+        
+        if (fingers === 0 && currentState !== 'standby') {
+          currentState = 'standby'; resetScene();
+        } else if (fingers === 1 && currentState !== '1') {
+          currentState = '1'; resetScene(); updateParticleTarget('1');
+        } else if (fingers === 2 && currentState !== '2') {
+          currentState = '2'; resetScene(); updateParticleTarget('2');
+        } else if (fingers === 3 && currentState !== '3') {
+          currentState = '3'; resetScene(); updateParticleTarget('3');
+        } else if (fingers >= 4 && currentState !== 'love') { 
+          currentState = 'love'; resetScene(); updateParticleTarget('love');
+        }
+      }
+    });
+
+    const cameraUtils = new Camera(videoElement, {
+      onFrame: async () => { await hands.send({image: videoElement}); },
+      width: 640, height: 480
+    });
+    cameraUtils.start();
+
+    // ================= 4. 渲染循环与 UI =================
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const time = clock.getElapsedTime();
+
+      // 粒子平滑移动
+      const pos = geometry.attributes.position.array;
+      for(let i = 0; i < PARTICLE_COUNT * 3; i++) {
+        pos[i] += (targetPositions[i] - pos[i]) * 0.08; 
+      }
+      geometry.attributes.position.needsUpdate = true;
+      particleSystem.rotation.y = Math.sin(time * 0.5) * 0.1;
+
+      // 附加物上升逻辑
+      activeExtras.forEach(mesh => {
+        mesh.position.y += mesh.userData.speed;
+        mesh.position.x += Math.sin(time * 2 + mesh.position.y) * mesh.userData.wobble;
+      });
+
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // 窗口适配
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // 全屏逻辑
+    document.getElementById('fullscreen-btn').addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen();
+      } else if (document.exitFullscreen) {
+        document.exitFullscreen();
+      }
+    });
+  </script>
+</body>
+</html>
